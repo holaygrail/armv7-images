@@ -17,6 +17,8 @@ official or popular images dropped armv7 support.
 A GitHub Actions workflow runs daily, checks the latest upstream release of
 each app and builds any version that is not published yet. It runs on
 GitHub's arm64 runners, which execute 32-bit ARM code natively (no QEMU).
+If a build lands on a runner that cannot (rare), it is retried once on a new
+runner.
 Every image is started and must answer on its HTTP port (Jellyfin: finish its
 startup) before exactly that image is pushed.
 An image is also rebuilt when one of its inputs changes (a base image

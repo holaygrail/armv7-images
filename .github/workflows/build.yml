@@ -15,6 +15,10 @@ on:
         description: "Rebuild even if the version already exists"
         type: boolean
         default: false
+      retry:
+        description: "Automatic re-run after a runner without 32-bit ARM support (set by the retry job)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths:
@@ -98,6 +102,8 @@ jobs:
             echo "EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Rarely an arm64 host cannot run 32-bit ARM ("exec format error");
+      # the retry job below then starts one new run on a new runner.
       - name: Check native 32-bit ARM support
         run: docker run --rm --platform linux/arm/v7 debian:bookworm-slim dpkg --print-architecture | grep -qx armhf
 
@@ -171,3 +177,31 @@ jobs:
             docker tag local/${{ matrix.app }}:test "$image:$tag"
             docker push -q "$image:$tag"
           done
+
+  retry:
+    needs: build
+    # Re-run the apps whose build failed only because their runner could not
+    # execute 32-bit ARM. A new run gets a new runner; a retry run never
+    # retries again. Other build failures are not retried.
+    if: failure() && github.event.inputs.retry != 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Start a new run for apps that hit a runner without 32-bit ARM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          FORCE: ${{ github.event.inputs.force == 'true' }}
+        run: |
+          apps=$(gh run view ${{ github.run_id }} --json jobs --jq '
+            [.jobs[] | select(.conclusion == "failure")
+              | select(any(.steps[]; .name == "Check native 32-bit ARM support" and .conclusion == "failure"))
+              | .name | split(" ")[0]] | unique | join(" ")')
+          if [ -z "$apps" ]; then
+            echo "no failures caused by the runner, nothing to retry"
+            exit 0
+          fi
+          echo "retrying on new runners: $apps"
+          gh workflow run build.yml --ref "${{ github.ref_name }}" \
+            -f apps="$apps" -f force="$FORCE" -f retry=true
